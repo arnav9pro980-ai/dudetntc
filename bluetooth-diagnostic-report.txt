@@ -1,0 +1,8 @@
+PC Tester - Bluetooth Diagnostic Report
+Date: 12/1/2026, 6:22:33 PM
+Browser: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+Web Bluetooth Supported: yes
+Adapter Available: yes
+System Health Score: 60/100
+
+Device: RobotFace | connected: yes | RSSI: n/a | battery: Not exposed | connect ms: 286 | services: Generic Access

@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>ESP32 Car Controller</title>
+<style>
+  :root { --bg:#2b1e18; --cream:#fff1e6; --peach:#ffcba4; --apricot:#ff9f6b; --cocoa:#5a3a2a; --muted:#c9a48e; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none; -webkit-user-select:none; }
+  html, body { margin:0; background:var(--bg); color:var(--cream); font-family:"Nunito","Segoe UI",system-ui,sans-serif; touch-action:manipulation; }
+  body { display:flex; flex-direction:column; align-items:center; gap:14px; padding:16px; min-height:100vh; }
+  h1 { font-size:1.15rem; margin:4px 0 0; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; align-items:center; }
+  .pill { border:none; background:var(--apricot); color:#fff; font-weight:800; padding:10px 16px; border-radius:12px; cursor:pointer; font-size:14px; font-family:inherit; }
+  .pill.soft { background:var(--peach); color:var(--cocoa); }
+  .chip { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); background:rgba(255,203,164,.1); padding:6px 12px; border-radius:20px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#8a6a5a; }
+  .dot.ok { background:#a8e6a1; box-shadow:0 0 8px #a8e6a1; }
+  .dot.bad { background:#ff8a80; }
+  .pad { display:grid; grid-template-columns:repeat(3,84px); grid-template-rows:repeat(3,84px); gap:8px; margin:6px 0; }
+  .pad button { border:none; border-radius:18px; background:var(--peach); color:var(--cocoa); font-size:24px; font-weight:800; cursor:pointer; touch-action:none; font-family:inherit; }
+  .pad button.held { background:var(--apricot); color:#fff; }
+  .pad .stop { background:#ff8a80; color:#fff; font-size:14px; }
+  .pad .tankonly.hide { visibility:hidden; }
+  .card { background:#3a2a22; border-radius:16px; padding:12px 14px; width:min(420px,94vw); display:flex; flex-direction:column; gap:10px; }
+  .line { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:14px; flex-wrap:wrap; }
+  .line small { color:var(--muted); display:block; font-size:12px; }
+  select { padding:8px 10px; border-radius:10px; border:2px solid var(--peach); background:#fff; color:var(--cocoa); font-family:inherit; font-size:14px; }
+  input[type=range] { accent-color:var(--apricot); width:150px; }
+  .status { font-size:12.5px; line-height:1.45; background:rgba(255,203,164,.12); border-radius:10px; padding:8px 10px; color:var(--cream); word-break:break-word; }
+  .switch { position:relative; width:48px; height:28px; flex:none; }
+  .switch input { opacity:0; width:0; height:0; }
+  .switch span { position:absolute; inset:0; background:#7a5a4a; border-radius:28px; cursor:pointer; transition:.2s; }
+  .switch span::before { content:""; position:absolute; width:22px; height:22px; left:3px; top:3px; background:#fff; border-radius:50%; transition:.2s; }
+  .switch input:checked + span { background:var(--apricot); }
+  .switch input:checked + span::before { transform:translateX(20px); }
+  .small { font-size:12px; color:var(--muted); text-align:center; max-width:420px; line-height:1.4; }
+</style>
+</head>
+<body>
+  <h1>ESP32 Car</h1>
+
+  <div class="row">
+    <div class="chip"><span class="dot" id="linkDot"></span><span id="linkText">Not connected</span></div>
+  </div>
+  <div class="row">
+    <button class="pill" id="bleBtn">Connect Bluetooth</button>
+    <button class="pill" id="usbBtn">Connect USB</button>
+  </div>
+
+  <div class="pad" id="pad">
+    <span></span><button data-k="W">W</button><span></span>
+    <button data-k="A">A</button><button class="stop" id="padStop">STOP</button><button data-k="D">D</button>
+    <button data-k="Q" class="tankonly">Q</button><button data-k="S">S</button><button data-k="E" class="tankonly">E</button>
+  </div>
+  <div class="small" id="keyHelp"></div>
+
+  <div class="card">
+    <div class="line">
+      <div>Keyboard style<small>Hold any keys together</small></div>
+      <select id="keyStyle">
+        <option value="normal">Normal (A/D spin sideways)</option>
+        <option value="tank">Tank (W = A + D)</option>
+      </select>
+    </div>
+    <div class="line">
+      <div>Drive speed <b id="spVal">200</b></div>
+      <input type="range" id="driveSpeed" min="100" max="255" step="5">
+    </div>
+    <div class="line">
+      <div>LED direction codes<small>1 blink = fwd, 2 = back, 3 = left, 4 = right</small></div>
+      <label class="switch"><input type="checkbox" id="ledCodes"><span></span></label>
+    </div>
+    <div class="row">
+      <button class="pill soft" id="flipL">Flip left wheel</button>
+      <button class="pill soft" id="flipR">Flip right wheel</button>
+      <button class="pill soft" id="flipT">Swap left/right turning</button>
+      <button class="pill soft" id="testBtn">Test wheels</button>
+    </div>
+    <div class="status" id="status">Connect, then press W / A / S / D. If a wheel spins the wrong way, flip it above. The car remembers.</div>
+  </div>
+
+  <div class="small">Bluetooth: Chrome/Edge on PC or Android (not iPhone Safari). USB: Chrome/Edge on PC, close the Arduino Serial Monitor first. Use https://, http://localhost, or open this file directly in Chrome. Space or Esc = stop.</div>
+
+<script>
+const NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e", NUS_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e", NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const $ = (id) => document.getElementById(id);
+const DEF = { keyStyle: "normal", driveSpeed: 200, ledCodes: false };
+let S = { ...DEF };
+try { S = { ...DEF, ...JSON.parse(localStorage.getItem("car.settings") || "{}") }; } catch {}
+const save = () => { try { localStorage.setItem("car.settings", JSON.stringify(S)); } catch {} };
+
+// ---------- connection ----------
+let conn = null;                       // "ble" | "usb"
+let bleDev = null, bleRx = null, bleQ = Promise.resolve(), bleBuf = "";
+let port = null, writer = null, reader = null;
+
+function setStatus(t, kind) { const e = $("status"); e.textContent = t; }
+function updateLink(text) {
+  const dot = $("linkDot");
+  dot.className = "dot" + (conn ? " ok" : "");
+  $("linkText").textContent = text || (conn === "ble" ? "Bluetooth connected" : conn === "usb" ? "USB connected" : "Not connected");
+  $("bleBtn").textContent = conn === "ble" ? "Disconnect Bluetooth" : "Connect Bluetooth";
+  $("usbBtn").textContent = conn === "usb" ? "Disconnect USB" : "Connect USB";
+}
+function handleDeviceLine(l) { console.log("ESP32:", l); setStatus("Car says: " + l); }
+
+async function sendCommand(cmd) {
+  if ((cmd.startsWith("MOVE:") || cmd.startsWith("DRV:")) && cmd.split(":").length < 5) cmd += ":" + (S.ledCodes ? 1 : 0);
+  if (conn === "ble" && bleRx) {
+    const data = new TextEncoder().encode(cmd + "\n"), ch = bleRx;
+    bleQ = bleQ.then(() => ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse(data) : ch.writeValue(data)).catch(() => {});
+    return true;
+  }
+  if (conn === "usb" && writer) {
+    try { await writer.write(new TextEncoder().encode(cmd + "\n")); return true; }
+    catch { await disconnectUSB("USB write failed"); return false; }
+  }
+  return false;
+}
+
+async function connectBLE() {
+  if (conn === "ble") return disconnectBLE();
+  if (conn) { alert("Disconnect USB first."); return; }
+  if (!navigator.bluetooth) { alert("No Web Bluetooth here. Use Chrome/Edge on PC or Android."); return; }
+  try {
+    bleDev = await navigator.bluetooth.requestDevice({ filters: [{ services: [NUS] }, { namePrefix: "Robot" }], optionalServices: [NUS] });
+    bleDev.addEventListener("gattserverdisconnected", () => { bleRx = null; conn = null; releaseAll(); updateLink("Bluetooth lost. Press Connect again"); });
+    updateLink("Connecting…");
+    let svc = null, lastErr = null;
+    for (let i = 0; i < 3 && !svc; i++) {           // Windows/Chrome often needs a second try
+      try { const srv = bleDev.gatt.connected ? bleDev.gatt : await bleDev.gatt.connect(); svc = await srv.getPrimaryService(NUS); }
+      catch (e) { lastErr = e; try { bleDev.gatt.disconnect(); } catch {} await new Promise((r) => setTimeout(r, 700)); }
+    }
+    if (!svc) throw lastErr || new Error("car service not found");
+    bleRx = await svc.getCharacteristic(NUS_RX);
+    const tx = await svc.getCharacteristic(NUS_TX);
+    await tx.startNotifications();
+    bleBuf = "";
+    tx.addEventListener("characteristicvaluechanged", (e) => {
+      bleBuf += new TextDecoder().decode(e.target.value);
+      const lines = bleBuf.split("\n"); bleBuf = lines.pop();
+      lines.forEach((l) => { l = l.trim(); if (l) handleDeviceLine(l); });
+    });
+    conn = "ble"; updateLink();
+  } catch (err) {
+    bleRx = null; conn = null;
+    updateLink(err.name === "NotFoundError" ? "No device picked" : "Bluetooth failed: " + (err.message || err.name));
+  }
+}
+function disconnectBLE() {
+  emergencyStop();
+  try { if (bleDev && bleDev.gatt.connected) bleDev.gatt.disconnect(); } catch {}
+  bleRx = null; conn = null; updateLink();
+}
+
+async function connectUSB() {
+  if (conn === "usb") return disconnectUSB();
+  if (conn) { alert("Disconnect Bluetooth first."); return; }
+  if (!("serial" in navigator)) { alert("No Web Serial here. Use Chrome/Edge on a PC."); return; }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    writer = port.writable.getWriter();
+    conn = "usb"; updateLink();
+    readLoop(port.readable.getReader());
+  } catch (err) { port = writer = null; conn = null; updateLink(err.name === "NotFoundError" ? "No port picked" : "USB failed: " + err.message); }
+}
+async function readLoop(r) {
+  reader = r;
+  const dec = new TextDecoder(); let buf = "";
+  try {
+    while (true) {
+      const { value, done } = await r.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n"); buf = lines.pop();
+      lines.forEach((l) => { l = l.trim(); if (l) handleDeviceLine(l); });
+    }
+  } catch {}
+}
+async function disconnectUSB(reason) {
+  const p = port, w = writer, r = reader;
+  try { if (w) await w.write(new TextEncoder().encode("MOVE:S:0:0\n")); } catch {}
+  port = writer = reader = null; conn = null; releaseAll();
+  try { if (r) await r.cancel(); } catch {}
+  try { if (w) w.releaseLock(); } catch {}
+  try { if (p) await p.close(); } catch {}
+  updateLink(reason);
+}
+
+// ---------- driving (same logic as the robot) ----------
+// Each key adds its [left wheel, right wheel] push; every key held at once is added together.
+const KEYMAPS = {
+  tank:   { W: [1, 1], S: [-1, -1], A: [1, 0], D: [0, 1], Q: [-1, 0], E: [0, -1] },   // W = A + D
+  normal: { W: [1, 1], S: [-1, -1], A: [-1, 1], D: [1, -1] }
+};
+const keyMap = () => KEYMAPS[S.keyStyle] || KEYMAPS.normal;
+const heldKeys = new Set();
+let manualDir = null;
+
+function startManualMix(l, r) {
+  const L = Math.round(l * S.driveSpeed), R = Math.round(r * S.driveSpeed);
+  const sig = "K" + L + "," + R;
+  if (manualDir === sig) return;
+  manualDir = sig;
+  sendCommand(`DRV:${L}:${R}:0`);
+}
+function stopManual() {
+  if (manualDir === null) return;
+  manualDir = null;
+  sendCommand("MOVE:S:0:0");
+}
+function applyKeys() {
+  const map = keyMap();
+  let l = 0, r = 0;
+  if (S.keyStyle === "tank") {
+    heldKeys.forEach((k) => { if (map[k]) { l += map[k][0]; r += map[k][1]; } });
+  } else {                                           // throttle (W/S) + steering (A/D)
+    const t = (heldKeys.has("W") ? 1 : 0) - (heldKeys.has("S") ? 1 : 0);
+    const st = (heldKeys.has("D") ? 1 : 0) - (heldKeys.has("A") ? 1 : 0);
+    if (t && st) { l = t + 0.5 * st; r = t - 0.5 * st; }   // driving + steering = smooth arc
+    else if (t) { l = r = t; }
+    else { l = st; r = -st; }                              // A/D alone = spin sideways
+  }
+  const m = Math.max(1, Math.abs(l), Math.abs(r));
+  l /= m; r /= m;
+  if (!l && !r) stopManual(); else startManualMix(l, r);
+}
+function releaseAll() {
+  heldKeys.clear(); manualDir = null;
+  document.querySelectorAll(".pad button").forEach((b) => b.classList.remove("held"));
+}
+function emergencyStop() { releaseAll(); sendCommand("MOVE:S:0:0"); }
+
+addEventListener("keydown", (e) => {
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+  if (e.key === " " || e.key === "Escape") { e.preventDefault(); emergencyStop(); return; }
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toUpperCase();
+  if (keyMap()[k]) { e.preventDefault(); heldKeys.add(k); markHeld(k, true); applyKeys(); }
+});
+addEventListener("keyup", (e) => {
+  const k = e.key.toUpperCase();
+  if (heldKeys.has(k)) { heldKeys.delete(k); markHeld(k, false); applyKeys(); }
+});
+addEventListener("blur", () => { if (heldKeys.size || manualDir) { releaseAll(); sendCommand("MOVE:S:0:0"); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) emergencyStop(); });
+
+function markHeld(k, on) { const b = document.querySelector(`.pad button[data-k="${k}"]`); if (b) b.classList.toggle("held", on); }
+
+document.querySelectorAll(".pad button[data-k]").forEach((btn) => {
+  const k = btn.dataset.k;
+  btn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (!keyMap()[k]) return;
+    try { btn.setPointerCapture(e.pointerId); } catch {}
+    heldKeys.add(k); btn.classList.add("held"); applyKeys();
+  });
+  const up = () => { if (heldKeys.has(k)) { heldKeys.delete(k); btn.classList.remove("held"); applyKeys(); } };
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach((ev) => btn.addEventListener(ev, up));
+  btn.addEventListener("contextmenu", (e) => e.preventDefault());
+});
+$("padStop").addEventListener("click", emergencyStop);
+
+// ---------- settings ----------
+function syncUI() {
+  $("keyStyle").value = S.keyStyle;
+  $("driveSpeed").value = S.driveSpeed; $("spVal").textContent = S.driveSpeed;
+  $("ledCodes").checked = !!S.ledCodes;
+  document.querySelectorAll(".tankonly").forEach((b) => b.classList.toggle("hide", S.keyStyle !== "tank"));
+  $("keyHelp").textContent = S.keyStyle === "tank"
+    ? "Tank: A = left wheel, D = right wheel, W = A + D, S = reverse both, Q/E = reverse left/right wheel."
+    : "Normal: W/S drive, A/D spin on the spot, W+A / W+D arc. Hold keys together.";
+}
+$("keyStyle").addEventListener("change", () => { emergencyStop(); S.keyStyle = $("keyStyle").value; save(); syncUI(); });
+$("driveSpeed").addEventListener("input", () => { S.driveSpeed = Number($("driveSpeed").value); $("spVal").textContent = S.driveSpeed; save(); manualDir = null; if (heldKeys.size) applyKeys(); });
+$("ledCodes").addEventListener("change", () => { S.ledCodes = $("ledCodes").checked; save(); });
+
+[["flipL", "L", "left wheel"], ["flipR", "R", "right wheel"], ["flipT", "T", "turning"]].forEach(([id, c, name]) => {
+  $(id).addEventListener("click", async () => {
+    const ok = await sendCommand("FLIP:" + c);
+    setStatus(ok ? "Flipped the " + name + ". Test it again." : "Not connected. Connect Bluetooth or USB first.");
+  });
+});
+$("testBtn").addEventListener("click", async () => {
+  const ok = await sendCommand("TEST");
+  setStatus(ok ? "Testing: left forward/back, then right forward/back." : "Not connected. Connect Bluetooth or USB first.");
+});
+$("bleBtn").addEventListener("click", connectBLE);
+$("usbBtn").addEventListener("click", connectUSB);
+
+if ("serial" in navigator) navigator.serial.addEventListener("disconnect", (e) => { if (port && e.target === port) disconnectUSB("USB unplugged"); });
+
+syncUI(); updateLink();
+</script>
+</body>
+</html>

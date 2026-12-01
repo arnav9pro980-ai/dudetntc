@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>ESP32 Car Controller</title>
+<style>
+  :root { --bg:#111418; --card:#1b2027; --fg:#e8ecf1; --accent:#3ddc97; --mute:#7d8794; --danger:#ff5d5d; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; touch-action: manipulation; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--fg); display:flex; flex-direction:column; align-items:center; gap:16px; padding:16px; min-height:100vh; }
+  h1 { font-size:1.2rem; margin:4px 0 0; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+  button { font:inherit; color:var(--fg); background:var(--card); border:1px solid #2c343f; border-radius:12px; padding:12px 18px; cursor:pointer; }
+  button.primary { background:var(--accent); color:#06281a; border:none; font-weight:600; }
+  button:disabled { opacity:.4; }
+  #status { font-size:.9rem; color:var(--mute); text-align:center; }
+  #status.on { color:var(--accent); }
+  .pad { display:grid; grid-template-columns:repeat(3,92px); grid-template-rows:repeat(3,92px); gap:10px; margin-top:8px; }
+  .pad button { font-size:1.4rem; line-height:1.1; padding:0; border-radius:18px; }
+  .pad button.active { background:var(--accent); color:#06281a; }
+  .pad .stop { background:var(--danger); border:none; }
+  .speed { width:min(320px,90vw); text-align:center; }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  small { color:var(--mute); text-align:center; max-width:340px; }
+  #controllerStatus { color:var(--mute); font-size:.9rem; text-align:center; }
+</style>
+</head>
+<body>
+  <h1>ESP32 Car</h1>
+  <div class="row">
+    <button id="btnBle" class="primary">Connect Bluetooth</button>
+    <button id="btnSer">Connect USB Serial</button>
+    <button id="btnDis" disabled>Disconnect</button>
+  </div>
+  <div id="status">Not connected</div>
+  <div id="controllerStatus">Controller: waiting for joystick</div>
+
+  <div class="pad">
+    <button data-c="L">L ▲<br><small>A</small></button><button data-c="F">▲▲<br><small>W</small></button><button data-c="R">R ▲<br><small>D</small></button>
+    <span></span><button class="stop" data-c="S">■</button><span></span>
+    <button data-c="Q">L ▼<br><small>Q</small></button><button data-c="B">▼▼<br><small>S</small></button><button data-c="E">R ▼<br><small>E</small></button>
+  </div>
+
+  <div class="speed">
+    Speed: <b id="spVal">6</b>
+    <input id="speed" type="range" min="1" max="9" value="6">
+  </div>
+
+  <small>
+    Keys: W = both forward, S = both backward, A = left forward, Q = left back, D = right forward, E = right back, Space = stop, 1–9 = speed.<br>
+    Joystick: Up = forward, Down = backward, Left = L, Right = R.<br>
+    Bluetooth: Chrome/Edge on Android or PC. USB Serial: Chrome/Edge on PC.<br>
+    Open this file via https:// or http://localhost (or directly from disk in Chrome).
+  </small>
+
+<script>
+const UUID_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const UUID_RX      = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+let mode = null;
+let bleDevice = null, bleChar = null;
+let serialPort = null, serialWriter = null;
+let sendQueue = Promise.resolve();
+const enc = new TextEncoder();
+
+function setStatus(t, on=false) {
+  statusEl.textContent = t;
+  statusEl.classList.toggle('on', on);
+}
+function setConnected(on) {
+  $('btnDis').disabled = !on;
+  $('btnBle').disabled = on;
+  $('btnSer').disabled = on;
+}
+
+// Send commands in order so BLE writes never overlap.
+function send(ch) {
+  if (!mode) return;
+  sendQueue = sendQueue.then(async () => {
+    try {
+      const data = enc.encode(ch);
+      if (mode === 'ble' && bleChar) {
+        if (bleChar.writeValueWithoutResponse) await bleChar.writeValueWithoutResponse(data);
+        else await bleChar.writeValue(data);
+      } else if (mode === 'serial' && serialWriter) {
+        await serialWriter.write(data);
+      }
+    } catch (e) {
+      console.warn('send failed', e);
+    }
+  });
+}
+
+function speedChar() { return String($('speed').value); }
+
+// Bluetooth
+$('btnBle').onclick = async () => {
+  if (!navigator.bluetooth) return alert('Web Bluetooth is not supported in this browser. Use Chrome/Edge on Android or PC.');
+  try {
+    setStatus('Choose a device…');
+    bleDevice = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [UUID_SERVICE] }, { namePrefix: 'ESP32-Car' }],
+      optionalServices: [UUID_SERVICE]
+    });
+    bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
+    setStatus('Connecting…');
+    const gatt = await bleDevice.gatt.connect();
+    const svc = await gatt.getPrimaryService(UUID_SERVICE);
+    bleChar = await svc.getCharacteristic(UUID_RX);
+    mode = 'ble';
+    setConnected(true);
+    setStatus('Connected via Bluetooth: ' + (bleDevice.name || 'ESP32'), true);
+    send(speedChar());
+  } catch (e) {
+    setStatus('Bluetooth: ' + e.message);
+  }
+};
+
+// USB Serial
+$('btnSer').onclick = async () => {
+  if (!('serial' in navigator)) return alert('Web Serial is not supported here. Use Chrome/Edge on a PC.');
+  try {
+    serialPort = await navigator.serial.requestPort();
+    await serialPort.open({ baudRate: 115200 });
+    serialWriter = serialPort.writable.getWriter();
+    mode = 'serial';
+    setConnected(true);
+    setStatus('Connected via USB Serial', true);
+    setTimeout(() => send(speedChar()), 1500);
+  } catch (e) {
+    setStatus('Serial: ' + e.message);
+  }
+};
+
+$('btnDis').onclick = async () => {
+  send('S');
+  await sendQueue;
+  try {
+    if (mode === 'ble' && bleDevice?.gatt.connected) bleDevice.gatt.disconnect();
+    if (mode === 'serial') {
+      serialWriter.releaseLock();
+      await serialPort.close();
+    }
+  } catch (e) {}
+  onDisconnected();
+};
+
+function onDisconnected() {
+  mode = null;
+  bleChar = null;
+  serialWriter = null;
+  serialPort = null;
+  setConnected(false);
+  setStatus('Not connected');
+  document.querySelectorAll('.pad button').forEach(b => b.classList.remove('active'));
+}
+
+// Speed control
+$('speed').oninput = () => {
+  $('spVal').textContent = $('speed').value;
+  send(speedChar());
+};
+
+// Touch / mouse buttons
+document.querySelectorAll('.pad button').forEach(btn => {
+  const c = btn.dataset.c;
+  const down = e => {
+    e.preventDefault();
+    btn.classList.add('active');
+    manualCommand = c;
+    send(c);
+  };
+  const up = e => {
+    e.preventDefault();
+    btn.classList.remove('active');
+    if (manualCommand === c) manualCommand = null;
+    if (c !== 'S') send('S');
+  };
+  btn.addEventListener('pointerdown', down);
+  btn.addEventListener('pointerup', up);
+  btn.addEventListener('pointerleave', e => {
+    if (btn.classList.contains('active')) up(e);
+  });
+  btn.addEventListener('pointercancel', up);
+  btn.addEventListener('contextmenu', e => e.preventDefault());
+});
+
+// Keyboard
+const keyMap = {
+  w:'F', arrowup:'F',
+  s:'B', arrowdown:'B',
+  a:'L', arrowleft:'L',
+  q:'Q',
+  d:'R', arrowright:'R',
+  e:'E',
+  ' ':'S'
+};
+const held = new Set();
+let manualCommand = null;
+
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '9') {
+    $('speed').value = k;
+    $('spVal').textContent = k;
+    send(k);
+    return;
+  }
+  if (!(k in keyMap) || held.has(k)) return;
+  e.preventDefault();
+  held.add(k);
+  manualCommand = keyMap[k];
+  send(keyMap[k]);
+});
+
+addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if (!(k in keyMap)) return;
+  held.delete(k);
+  if (keyMap[k] !== 'S') {
+    manualCommand = null;
+    send('S');
+  }
+});
+
+addEventListener('blur', () => {
+  held.clear();
+  manualCommand = null;
+  send('S');
+});
+
+// ---- Gamepad / joystick support ----
+// Your joystick mapping:
+// Up:    axis 1 = -1
+// Down:  axis 1 =  1
+// Left:  axis 0 = -1
+// Right: axis 0 =  1
+const JOYSTICK_DEADZONE = 0.35;
+const JOYSTICK_INDEX = 0;
+let lastGamepadCommand = null;
+let gamepadWasConnected = false;
+
+function getJoystickCommand(gamepad) {
+  const horizontal = gamepad.axes[0] ?? 0;
+  const vertical = gamepad.axes[1] ?? 0;
+
+  // Ignore small stick drift around the centre.
+  if (Math.abs(horizontal) < JOYSTICK_DEADZONE &&
+      Math.abs(vertical) < JOYSTICK_DEADZONE) {
+    return null;
+  }
+
+  // If both axes are moved, use the axis with the larger movement.
+  // This prevents two conflicting car commands from being sent at once.
+  if (Math.abs(vertical) >= Math.abs(horizontal)) {
+    return vertical < 0 ? 'F' : 'B';
+  }
+
+  return horizontal < 0 ? 'L' : 'R';
+}
+
+function pollController() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  let gamepad = pads[JOYSTICK_INDEX];
+
+  // Use the first connected controller if index 0 is empty.
+  if (!gamepad) {
+    gamepad = Array.from(pads).find(p => p && p.connected) || null;
+  }
+
+  if (gamepad && gamepad.connected) {
+    gamepadWasConnected = true;
+    $('controllerStatus').textContent =
+      `Controller connected: ${gamepad.id} | Axes: ${gamepad.axes.length}`;
+
+    // Only axes 0 and 1 are used for this joystick mapping.
+    const command = getJoystickCommand(gamepad);
+
+    if (command !== lastGamepadCommand) {
+      lastGamepadCommand = command;
+      if (!manualCommand) send(command || 'S');
+    }
+  } else {
+    $('controllerStatus').textContent = 'Controller: waiting for joystick';
+
+    if (gamepadWasConnected) {
+      gamepadWasConnected = false;
+      lastGamepadCommand = null;
+      if (!manualCommand) send('S');
+    }
+  }
+
+  requestAnimationFrame(pollController);
+}
+
+window.addEventListener('gamepadconnected', event => {
+  $('controllerStatus').textContent = `Controller connected: ${event.gamepad.id}`;
+});
+window.addEventListener('gamepaddisconnected', () => {
+  lastGamepadCommand = null;
+  gamepadWasConnected = false;
+  $('controllerStatus').textContent = 'Controller disconnected';
+  send('S');
+});
+
+requestAnimationFrame(pollController);
+</script>
+</body>
+</html>

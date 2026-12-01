@@ -1,0 +1,571 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Universal Controller Tester</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    padding: 25px;
+    background: #101216;
+    color: #e8eaf0;
+    font-family: Arial, sans-serif;
+}
+
+.container {
+    max-width: 1200px;
+    margin: auto;
+}
+
+h1 {
+    margin-bottom: 5px;
+}
+
+.subtitle {
+    color: #9299a8;
+    margin-bottom: 25px;
+}
+
+.card {
+    background: #191d24;
+    border: 1px solid #2b303b;
+    border-radius: 12px;
+    padding: 18px;
+    margin-bottom: 18px;
+}
+
+.status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: #9299a8;
+}
+
+.dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #e04b4b;
+}
+
+.dot.connected {
+    background: #38d98a;
+}
+
+.controller {
+    margin-top: 15px;
+    padding: 15px;
+    border-radius: 9px;
+    background: #12151b;
+}
+
+.controller h3 {
+    margin-top: 0;
+    overflow-wrap: anywhere;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+    gap: 9px;
+}
+
+.button {
+    background: #242a34;
+    border: 1px solid #343c49;
+    border-radius: 8px;
+    padding: 12px 8px;
+    text-align: center;
+    min-height: 65px;
+    transition: 0.05s;
+}
+
+.button.active {
+    background: #075c3c;
+    border-color: #26d98a;
+    color: white;
+}
+
+.button strong {
+    display: block;
+    font-size: 15px;
+    margin-bottom: 5px;
+}
+
+.button small {
+    color: #aeb6c5;
+    font-size: 11px;
+}
+
+.axis {
+    margin-bottom: 15px;
+}
+
+.axis-header {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 13px;
+}
+
+.bar {
+    height: 12px;
+    background: #292f3a;
+    border-radius: 10px;
+    position: relative;
+    overflow: hidden;
+}
+
+.axis-fill {
+    height: 100%;
+    width: 0;
+    background: #31d994;
+    border-radius: 10px;
+}
+
+.axis-center {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    width: 2px;
+    height: 100%;
+    background: #747d8c;
+}
+
+.history {
+    height: 220px;
+    overflow-y: auto;
+    background: #101318;
+    border-radius: 8px;
+    padding: 10px;
+    font-family: monospace;
+    font-size: 12px;
+}
+
+.history-entry {
+    padding: 5px;
+    border-bottom: 1px solid #242a34;
+    overflow-wrap: anywhere;
+}
+
+.muted {
+    color: #8b93a2;
+}
+
+.empty {
+    color: #8b93a2;
+    padding: 20px 0;
+}
+
+button.clear {
+    background: #303744;
+    border: 1px solid #414b5c;
+    color: white;
+    padding: 8px 13px;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+button.clear:hover {
+    background: #414b5c;
+}
+
+.keyboard-key {
+    display: inline-block;
+    padding: 8px 12px;
+    margin: 4px;
+    border: 1px solid #414b5c;
+    border-radius: 6px;
+    background: #242a34;
+}
+
+.keyboard-key.active {
+    background: #075c3c;
+    border-color: #26d98a;
+}
+
+@media(max-width: 600px) {
+    body {
+        padding: 12px;
+    }
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+    <h1>Controller Tester</h1>
+    <div class="subtitle">
+        Universal input tester — raw Gamepad API readings
+    </div>
+
+    <div class="card">
+        <div class="status">
+            <span class="dot" id="statusDot"></span>
+            <span id="statusText">Waiting for controller...</span>
+        </div>
+
+        <p class="muted">
+            Press any button or move an analog stick to wake up your controller.
+        </p>
+    </div>
+
+    <div id="controllers">
+        <div class="card empty">
+            No controllers detected.
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>Keyboard & Mouse</h2>
+        <div id="keyboard">
+            <span class="muted">Press any key...</span>
+        </div>
+        <p id="mouseInfo" class="muted">Mouse: waiting for input</p>
+    </div>
+
+    <div class="card">
+        <h2>Input History</h2>
+        <button class="clear" onclick="clearHistory()">Clear history</button>
+        <br><br>
+        <div class="history" id="history">
+            <span class="muted">Waiting for input...</span>
+        </div>
+    </div>
+
+</div>
+
+<script>
+const controllersElement = document.getElementById("controllers");
+const statusDot = document.getElementById("statusDot");
+const statusText = document.getElementById("statusText");
+const historyElement = document.getElementById("history");
+
+const previousStates = new Map();
+const connectedControllers = new Map();
+
+let historyStarted = false;
+
+function addHistory(message) {
+    if (!historyStarted) {
+        historyElement.innerHTML = "";
+        historyStarted = true;
+    }
+
+    const entry = document.createElement("div");
+    entry.className = "history-entry";
+
+    const time = new Date().toLocaleTimeString();
+
+    entry.textContent = `[${time}] ${message}`;
+
+    historyElement.prepend(entry);
+
+    while (historyElement.children.length > 150) {
+        historyElement.lastChild.remove();
+    }
+}
+
+function clearHistory() {
+    historyElement.innerHTML = '<span class="muted">History cleared.</span>';
+    historyStarted = false;
+}
+
+function formatNumber(value) {
+    return Number(value).toFixed(3);
+}
+
+function getButtonValue(button) {
+    if (typeof button === "number") {
+        return button;
+    }
+
+    return button.value ?? (button.pressed ? 1 : 0);
+}
+
+function getButtonPressed(button) {
+    if (typeof button === "number") {
+        return button > 0.5;
+    }
+
+    return button.pressed || button.value > 0.5;
+}
+
+function createControllerHTML(gamepad) {
+    const buttonHTML = gamepad.buttons.map((button, index) => {
+        return `
+            <div class="button" id="button-${gamepad.index}-${index}">
+                <strong>Button ${index}</strong>
+                <small class="button-value">0.000</small>
+            </div>
+        `;
+    }).join("");
+
+    const axisHTML = gamepad.axes.map((axis, index) => {
+        return `
+            <div class="axis">
+                <div class="axis-header">
+                    <span>Axis ${index}</span>
+                    <span id="axis-value-${gamepad.index}-${index}">0.000</span>
+                </div>
+                <div class="bar">
+                    <div class="axis-fill"
+                         id="axis-fill-${gamepad.index}-${index}">
+                    </div>
+                    <div class="axis-center"></div>
+                </div>
+            </div>
+        `;
+    }).join("");
+
+    return `
+        <div class="controller" id="controller-${gamepad.index}">
+            <h3>${escapeHTML(gamepad.id)}</h3>
+
+            <p class="muted">
+                Index: ${gamepad.index} |
+                Mapping: ${gamepad.mapping || "Unknown"} |
+                Buttons: ${gamepad.buttons.length} |
+                Axes: ${gamepad.axes.length}
+            </p>
+
+            <h4>Buttons</h4>
+            <div class="grid">
+                ${buttonHTML || '<span class="muted">No buttons</span>'}
+            </div>
+
+            <h4>Axes</h4>
+            <div>
+                ${axisHTML || '<span class="muted">No axes</span>'}
+            </div>
+        </div>
+    `;
+}
+
+function escapeHTML(value) {
+    return String(value).replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[char]);
+}
+
+function updateController(gamepad) {
+    const index = gamepad.index;
+
+    if (!connectedControllers.has(index)) {
+        connectedControllers.set(index, gamepad.id);
+        addHistory(`Controller connected: ${gamepad.id}`);
+
+        renderControllers();
+    }
+
+    const previous = previousStates.get(index) || {
+        buttons: [],
+        axes: []
+    };
+
+    gamepad.buttons.forEach((button, buttonIndex) => {
+        const value = getButtonValue(button);
+        const pressed = getButtonPressed(button);
+
+        const oldValue = previous.buttons[buttonIndex] ?? 0;
+        const oldPressed = oldValue > 0.5;
+
+        const element = document.getElementById(
+            `button-${index}-${buttonIndex}`
+        );
+
+        if (element) {
+            element.classList.toggle("active", pressed);
+
+            const valueElement = element.querySelector(".button-value");
+
+            if (valueElement) {
+                valueElement.textContent = formatNumber(value);
+            }
+        }
+
+        if (pressed !== oldPressed) {
+            addHistory(
+                `Controller ${index}: Button ${buttonIndex} ${pressed ? "PRESSED" : "RELEASED"}`
+            );
+        }
+
+        previous.buttons[buttonIndex] = value;
+    });
+
+    gamepad.axes.forEach((value, axisIndex) => {
+        const valueElement = document.getElementById(
+            `axis-value-${index}-${axisIndex}`
+        );
+
+        const fillElement = document.getElementById(
+            `axis-fill-${index}-${axisIndex}`
+        );
+
+        if (valueElement) {
+            valueElement.textContent = formatNumber(value);
+        }
+
+        if (fillElement) {
+            const width = Math.abs(value) * 50;
+
+            fillElement.style.width = `${width}%`;
+
+            if (value >= 0) {
+                fillElement.style.marginLeft = "50%";
+            } else {
+                fillElement.style.marginLeft = `${50 - width}%`;
+            }
+        }
+
+        const oldValue = previous.axes[axisIndex] ?? 0;
+
+        if (Math.abs(value - oldValue) > 0.08) {
+            addHistory(
+                `Controller ${index}: Axis ${axisIndex} = ${formatNumber(value)}`
+            );
+        }
+
+        previous.axes[axisIndex] = value;
+    });
+
+    previousStates.set(index, previous);
+}
+
+function renderControllers() {
+    const gamepads = Array.from(navigator.getGamepads())
+        .filter(gamepad => gamepad !== null);
+
+    if (gamepads.length === 0) {
+        controllersElement.innerHTML = `
+            <div class="card empty">
+                No controllers detected.
+            </div>
+        `;
+
+        return;
+    }
+
+    controllersElement.innerHTML = gamepads
+        .map(gamepad => createControllerHTML(gamepad))
+        .join("");
+}
+
+function pollGamepads() {
+    const gamepads = Array.from(navigator.getGamepads());
+
+    let activeCount = 0;
+    const currentlyConnected = new Set();
+
+    gamepads.forEach(gamepad => {
+        if (!gamepad) return;
+
+        activeCount++;
+        currentlyConnected.add(gamepad.index);
+
+        updateController(gamepad);
+    });
+
+    for (const [index, id] of connectedControllers) {
+        if (!currentlyConnected.has(index)) {
+            addHistory(`Controller disconnected: ${id}`);
+
+            connectedControllers.delete(index);
+            previousStates.delete(index);
+
+            renderControllers();
+        }
+    }
+
+    statusDot.classList.toggle("connected", activeCount > 0);
+
+    statusText.textContent = activeCount > 0
+        ? `${activeCount} controller(s) connected`
+        : "Waiting for controller...";
+
+    requestAnimationFrame(pollGamepads);
+}
+
+window.addEventListener("gamepadconnected", event => {
+    addHistory(`Gamepad event: ${event.gamepad.id}`);
+    renderControllers();
+});
+
+window.addEventListener("gamepaddisconnected", event => {
+    addHistory(`Gamepad disconnected: ${event.gamepad.id}`);
+    connectedControllers.delete(event.gamepad.index);
+    previousStates.delete(event.gamepad.index);
+    renderControllers();
+});
+
+// Keyboard testing
+const pressedKeys = new Set();
+
+window.addEventListener("keydown", event => {
+    if (pressedKeys.has(event.code)) return;
+
+    pressedKeys.add(event.code);
+
+    updateKeyboardDisplay();
+
+    addHistory(`Keyboard: ${event.code} PRESSED`);
+});
+
+window.addEventListener("keyup", event => {
+    pressedKeys.delete(event.code);
+
+    updateKeyboardDisplay();
+
+    addHistory(`Keyboard: ${event.code} RELEASED`);
+});
+
+function updateKeyboardDisplay() {
+    const element = document.getElementById("keyboard");
+
+    if (pressedKeys.size === 0) {
+        element.innerHTML = '<span class="muted">No keys pressed</span>';
+        return;
+    }
+
+    element.innerHTML = Array.from(pressedKeys)
+        .map(key => `<span class="keyboard-key">${escapeHTML(key)}</span>`)
+        .join("");
+}
+
+// Mouse testing
+window.addEventListener("mousedown", event => {
+    addHistory(`Mouse: Button ${event.button} PRESSED`);
+    document.getElementById("mouseInfo").textContent =
+        `Mouse: Button ${event.button} pressed`;
+});
+
+window.addEventListener("mouseup", event => {
+    addHistory(`Mouse: Button ${event.button} RELEASED`);
+    document.getElementById("mouseInfo").textContent =
+        `Mouse: Button ${event.button} released`;
+});
+
+window.addEventListener("mousemove", event => {
+    document.getElementById("mouseInfo").textContent =
+        `Mouse position: X ${event.clientX}, Y ${event.clientY}`;
+});
+
+// Initial setup
+renderControllers();
+requestAnimationFrame(pollGamepads);
+</script>
+
+</body>
+</html>

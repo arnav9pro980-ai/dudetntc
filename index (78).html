@@ -1,0 +1,492 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Controller Tester</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #0c1018;
+    color: #e8edf5;
+    font-family: Arial, sans-serif;
+    padding: 25px;
+}
+
+.container {
+    max-width: 1050px;
+    margin: auto;
+}
+
+h1 {
+    margin-bottom: 5px;
+}
+
+.subtitle {
+    color: #8793a5;
+    margin-bottom: 25px;
+}
+
+.card {
+    background: #151c28;
+    border: 1px solid #273447;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 18px;
+}
+
+.status {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #e05252;
+}
+
+.dot.connected {
+    background: #35d98b;
+    box-shadow: 0 0 10px #35d98b;
+}
+
+button {
+    background: #26364c;
+    border: 1px solid #3b506c;
+    color: white;
+    padding: 10px 16px;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+button:hover {
+    background: #354a65;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+}
+
+.button-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    gap: 9px;
+}
+
+.game-button {
+    background: #202b3b;
+    border: 1px solid #35465c;
+    border-radius: 8px;
+    padding: 12px 8px;
+    text-align: center;
+    transition: 0.08s;
+}
+
+.game-button.active {
+    background: #126b50;
+    border-color: #35d98b;
+    box-shadow: 0 0 12px #35d98b44;
+}
+
+.game-button .name {
+    font-size: 16px;
+    font-weight: bold;
+}
+
+.game-button .index {
+    font-size: 11px;
+    color: #91a1b5;
+    margin-top: 5px;
+}
+
+.game-button .value {
+    font-size: 11px;
+    color: #35d98b;
+    margin-top: 4px;
+}
+
+.stick {
+    width: 150px;
+    height: 150px;
+    background: #202b3b;
+    border: 2px solid #3a4b60;
+    border-radius: 50%;
+    position: relative;
+    margin: 15px auto;
+}
+
+.stick-dot {
+    position: absolute;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    background: #35d98b;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+}
+
+.axis {
+    color: #aab8c9;
+    text-align: center;
+    font-size: 13px;
+}
+
+.log {
+    max-height: 260px;
+    overflow-y: auto;
+    font-family: Consolas, monospace;
+    font-size: 12px;
+}
+
+.log-entry {
+    padding: 9px;
+    border-bottom: 1px solid #273447;
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.log-entry strong {
+    color: #35d98b;
+}
+
+.muted {
+    color: #8793a5;
+}
+
+#lastEvent {
+    color: #35d98b;
+    font-size: 22px;
+    font-weight: bold;
+    margin-top: 10px;
+}
+
+select {
+    padding: 9px;
+    background: #202b3b;
+    color: white;
+    border: 1px solid #3b506c;
+    border-radius: 7px;
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<h1>🎮 Controller Tester</h1>
+<div class="subtitle">Test buttons, triggers, analog sticks and controller inputs.</div>
+
+<div class="card">
+    <div class="status">
+        <div class="dot" id="dot"></div>
+        <strong id="status">No controller detected</strong>
+    </div>
+
+    <p class="muted" id="controllerInfo">Connect a controller and press any button.</p>
+
+    <button onclick="refreshControllers()">Refresh Controllers</button>
+
+    <select id="controllerSelect" onchange="selectController()">
+        <option value="0">Controller 1</option>
+    </select>
+</div>
+
+<div class="card">
+    <div class="muted">LAST DETECTED INPUT</div>
+    <div id="lastEvent">Waiting...</div>
+    <div class="muted" id="lastDetails">Press any controller button</div>
+</div>
+
+<div class="card">
+    <h3>Buttons</h3>
+    <div class="button-grid" id="buttons"></div>
+</div>
+
+<div class="card">
+    <h3>Analog Sticks</h3>
+
+    <div class="grid">
+        <div>
+            <h4>Left Stick</h4>
+            <div class="stick">
+                <div class="stick-dot" id="leftDot"></div>
+            </div>
+            <div class="axis" id="leftAxis">X: 0.00 | Y: 0.00</div>
+        </div>
+
+        <div>
+            <h4>Right Stick</h4>
+            <div class="stick">
+                <div class="stick-dot" id="rightDot"></div>
+            </div>
+            <div class="axis" id="rightAxis">X: 0.00 | Y: 0.00</div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h3>Analog Triggers</h3>
+    <div class="grid">
+        <div>
+            <p>LT / L2</p>
+            <progress id="lt" max="1" value="0" style="width:100%"></progress>
+            <span id="ltValue">0.00</span>
+        </div>
+        <div>
+            <p>RT / R2</p>
+            <progress id="rt" max="1" value="0" style="width:100%"></progress>
+            <span id="rtValue">0.00</span>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h3>Input Event History</h3>
+    <button onclick="clearLog()">Clear History</button>
+    <div class="log" id="log" style="margin-top:15px"></div>
+</div>
+
+</div>
+
+<script>
+let selectedIndex = 0;
+let previousButtons = {};
+let previousAxes = {};
+let eventCount = 0;
+
+const xboxNames = [
+    "A", "B", "X", "Y",
+    "LB / L1", "RB / R1",
+    "LT / L2", "RT / R2",
+    "Back / Share", "Start / Options",
+    "L3", "R3",
+    "D-Pad Up", "D-Pad Down",
+    "D-Pad Left", "D-Pad Right",
+    "Home / Guide"
+];
+
+function getController() {
+    return navigator.getGamepads()[selectedIndex];
+}
+
+function refreshControllers() {
+    const pads = navigator.getGamepads();
+    const select = document.getElementById("controllerSelect");
+
+    select.innerHTML = "";
+
+    pads.forEach((pad, index) => {
+        if (pad) {
+            const option = document.createElement("option");
+            option.value = index;
+            option.textContent = `Controller ${index + 1}: ${pad.id}`;
+            select.appendChild(option);
+        }
+    });
+
+    if (select.options.length) {
+        selectedIndex = Number(select.value);
+    }
+}
+
+function selectController() {
+    selectedIndex = Number(
+        document.getElementById("controllerSelect").value
+    );
+    previousButtons = {};
+    previousAxes = {};
+    createButtons();
+}
+
+window.addEventListener("gamepadconnected", event => {
+    addLog("CONNECTED", event.gamepad.id);
+    refreshControllers();
+});
+
+window.addEventListener("gamepaddisconnected", event => {
+    addLog("DISCONNECTED", event.gamepad.id);
+    refreshControllers();
+});
+
+function createButtons() {
+    const pad = getController();
+    const container = document.getElementById("buttons");
+
+    container.innerHTML = "";
+
+    if (!pad) return;
+
+    pad.buttons.forEach((button, index) => {
+        const div = document.createElement("div");
+        div.className = "game-button";
+        div.id = `button-${index}`;
+
+        div.innerHTML = `
+            <div class="name">${getButtonName(index)}</div>
+            <div class="index">Button ${index}</div>
+            <div class="value">Released</div>
+        `;
+
+        container.appendChild(div);
+    });
+}
+
+function getButtonName(index) {
+    return xboxNames[index] || `Button ${index}`;
+}
+
+function addLog(type, detail) {
+    const log = document.getElementById("log");
+    const entry = document.createElement("div");
+
+    entry.className = "log-entry";
+
+    const time = new Date().toLocaleTimeString();
+
+    entry.innerHTML = `
+        <span><strong>${escapeHTML(type)}</strong> — ${escapeHTML(detail)}</span>
+        <span class="muted">${time}</span>
+    `;
+
+    log.prepend(entry);
+
+    while (log.children.length > 100) {
+        log.lastChild.remove();
+    }
+}
+
+function escapeHTML(value) {
+    return String(value).replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[char]);
+}
+
+function clearLog() {
+    document.getElementById("log").innerHTML = "";
+}
+
+function showEvent(name, type, index, value) {
+    document.getElementById("lastEvent").textContent = name;
+
+    document.getElementById("lastDetails").textContent =
+        `Type: ${type} | Index: ${index} | Value: ${value}`;
+
+    addLog(type, `${name} | Index: ${index} | Value: ${value}`);
+}
+
+function updateStick(dotId, axisX, axisY, x, y) {
+    const dot = document.getElementById(dotId);
+
+    dot.style.left = `${50 + x * 42}%`;
+    dot.style.top = `${50 + y * 42}%`;
+
+    document.getElementById(axisX).textContent =
+        `X: ${x.toFixed(3)} | Y: ${y.toFixed(3)}`;
+}
+
+function animate() {
+    const pad = getController();
+
+    if (pad) {
+        document.getElementById("dot").classList.add("connected");
+        document.getElementById("status").textContent = "Controller Connected";
+        document.getElementById("controllerInfo").textContent =
+            `${pad.id} | ${pad.mapping || "Unknown mapping"} | ${pad.buttons.length} buttons | ${pad.axes.length} axes`;
+
+        if (document.getElementById("buttons").children.length !== pad.buttons.length) {
+            createButtons();
+        }
+
+        pad.buttons.forEach((button, index) => {
+            const element = document.getElementById(`button-${index}`);
+            if (!element) return;
+
+            const pressed = button.pressed;
+            const previous = previousButtons[index] || false;
+
+            element.classList.toggle("active", pressed);
+
+            element.querySelector(".value").textContent =
+                `Value: ${button.value.toFixed(3)} | ${pressed ? "PRESSED" : "Released"}`;
+
+            if (pressed !== previous) {
+                showEvent(
+                    `${getButtonName(index)} ${pressed ? "PRESSED" : "RELEASED"}`,
+                    "BUTTON",
+                    index,
+                    button.value.toFixed(3)
+                );
+            }
+
+            previousButtons[index] = pressed;
+        });
+
+        const axes = pad.axes;
+
+        const lx = axes[0] || 0;
+        const ly = axes[1] || 0;
+        const rx = axes[2] || 0;
+        const ry = axes[3] || 0;
+
+        updateStick("leftDot", "leftAxis", "leftAxis", lx, ly);
+        updateStick("rightDot", "rightAxis", "rightAxis", rx, ry);
+
+        axes.forEach((value, index) => {
+            const previous = previousAxes[index] || 0;
+
+            if (Math.abs(value - previous) > 0.025) {
+                if (Math.abs(value) > 0.15 || Math.abs(previous) > 0.15) {
+                    showEvent(
+                        `Axis ${index}`,
+                        "ANALOG AXIS",
+                        index,
+                        value.toFixed(3)
+                    );
+                }
+            }
+
+            previousAxes[index] = value;
+        });
+
+        const lt = pad.buttons[6]?.value || 0;
+        const rt = pad.buttons[7]?.value || 0;
+
+        document.getElementById("lt").value = lt;
+        document.getElementById("rt").value = rt;
+
+        document.getElementById("ltValue").textContent = lt.toFixed(3);
+        document.getElementById("rtValue").textContent = rt.toFixed(3);
+
+    } else {
+        document.getElementById("dot").classList.remove("connected");
+        document.getElementById("status").textContent = "No controller detected";
+        document.getElementById("controllerInfo").textContent =
+            "Connect a controller and press any button.";
+    }
+
+    requestAnimationFrame(animate);
+}
+
+refreshControllers();
+animate();
+</script>
+
+</body>
+</html>

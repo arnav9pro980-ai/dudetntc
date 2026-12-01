@@ -1,0 +1,386 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Universal Input Tester</title>
+
+<style>
+*{box-sizing:border-box}
+body{
+    margin:0;padding:25px;background:#0b1018;color:#eaf0f8;
+    font-family:Arial,sans-serif
+}
+main{max-width:1100px;margin:auto}
+h1{margin-bottom:5px}
+small,.muted{color:#8997aa}
+.card{
+    background:#151e2b;border:1px solid #29384b;
+    border-radius:12px;padding:18px;margin:16px 0
+}
+.status{display:flex;align-items:center;gap:10px}
+.dot{width:10px;height:10px;border-radius:50%;background:#ed5757}
+.dot.on{background:#35dc91;box-shadow:0 0 10px #35dc91}
+select,button{
+    background:#243349;color:white;border:1px solid #40536c;
+    padding:10px;border-radius:7px;cursor:pointer
+}
+.grid{
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));
+    gap:9px
+}
+.item{
+    background:#202c3d;border:1px solid #34465e;
+    padding:12px;border-radius:8px;min-width:0
+}
+.item.active{background:#12694e;border-color:#35dc91}
+.item strong{display:block;font-size:16px}
+.item small{display:block;margin-top:6px;overflow-wrap:anywhere}
+.bar{height:5px;background:#344258;margin-top:9px;border-radius:5px;overflow:hidden}
+.fill{height:100%;background:#35dc91;width:0%}
+#last{
+    font-size:25px;color:#35dc91;font-weight:bold;
+    overflow-wrap:anywhere
+}
+.log{
+    max-height:350px;overflow:auto;font:12px Consolas,monospace
+}
+.entry{
+    display:flex;justify-content:space-between;gap:12px;
+    padding:9px 3px;border-bottom:1px solid #29384b
+}
+.entry span:last-child{color:#8997aa;white-space:nowrap}
+input{accent-color:#35dc91}
+</style>
+</head>
+
+<body>
+<main>
+<h1>🎮 Universal Input Tester</h1>
+<p class="muted">Raw controller, joystick, keyboard and mouse input detector.</p>
+
+<div class="card">
+    <div class="status">
+        <div class="dot" id="dot"></div>
+        <strong id="status">Waiting for controller</strong>
+    </div>
+    <p class="muted" id="info">Connect your controller and press any button.</p>
+    <select id="controller"></select>
+    <button onclick="refresh()">Refresh</button>
+</div>
+
+<div class="card">
+    <small>LAST INPUT DETECTED</small>
+    <div id="last">Waiting...</div>
+    <p id="details" class="muted">No input yet</p>
+</div>
+
+<div class="card">
+    <h3>All Buttons</h3>
+    <div id="buttons" class="grid"></div>
+</div>
+
+<div class="card">
+    <h3>All Axes</h3>
+    <p class="muted">Every axis is displayed independently. Move sticks, triggers, hats or other analog controls.</p>
+    <div id="axes" class="grid"></div>
+</div>
+
+<div class="card">
+    <h3>Keyboard Input</h3>
+    <div id="keyboard" class="grid">
+        <div class="item">No keyboard input</div>
+    </div>
+</div>
+
+<div class="card">
+    <h3>Mouse Input</h3>
+    <div id="mouse" class="muted">Move or click your mouse.</div>
+</div>
+
+<div class="card">
+    <h3>Event History</h3>
+    <button onclick="clearLog()">Clear History</button>
+    <div id="log" class="log"></div>
+</div>
+</main>
+
+<script>
+let selected = 0;
+let previousButtons = {};
+let previousAxes = {};
+let previousPadId = "";
+let keyboardDown = new Set();
+let mouseButtons = new Set();
+
+const $ = id => document.getElementById(id);
+
+function escapeHTML(value){
+    return String(value).replace(/[&<>"']/g,c=>({
+        "&":"&amp;","<":"&lt;",">":"&gt;",
+        '"':"&quot;","'":"&#39;"
+    })[c]);
+}
+
+function log(type, name, value){
+    const row = document.createElement("div");
+    row.className = "entry";
+
+    const left = document.createElement("span");
+    const right = document.createElement("span");
+
+    left.textContent = `${type}: ${name} | ${value}`;
+    right.textContent = new Date().toLocaleTimeString();
+
+    row.append(left,right);
+    $("log").prepend(row);
+
+    while($("log").children.length > 200)
+        $("log").lastChild.remove();
+
+    $("last").textContent = name;
+    $("details").textContent = `${type} | ${value}`;
+}
+
+function clearLog(){
+    $("log").innerHTML = "";
+}
+
+function pads(){
+    return Array.from(navigator.getGamepads()).filter(Boolean);
+}
+
+function refresh(){
+    const select = $("controller");
+    const all = pads();
+
+    const old = selected;
+    select.innerHTML = "";
+
+    all.forEach(pad=>{
+        const option = document.createElement("option");
+        option.value = pad.index;
+        option.textContent = `#${pad.index} - ${pad.id}`;
+        select.appendChild(option);
+    });
+
+    if(all.some(p=>p.index===old)){
+        selected=old;
+    }else if(all.length){
+        selected=all[0].index;
+    }
+
+    select.value=selected;
+    reset();
+}
+
+function reset(){
+    previousButtons={};
+    previousAxes={};
+    previousPadId="";
+    $("buttons").innerHTML="";
+    $("axes").innerHTML="";
+}
+
+$("controller").addEventListener("change",()=>{
+    selected=Number($("controller").value);
+    reset();
+});
+
+window.addEventListener("gamepadconnected",e=>{
+    log("SYSTEM","Controller connected",e.gamepad.id);
+    refresh();
+});
+
+window.addEventListener("gamepaddisconnected",e=>{
+    log("SYSTEM","Controller disconnected",e.gamepad.id);
+    refresh();
+});
+
+function createItems(container,count,type){
+    container.innerHTML="";
+
+    for(let i=0;i<count;i++){
+        const item=document.createElement("div");
+        item.className="item";
+        item.id=`${type}-${i}`;
+
+        if(type==="button"){
+            item.innerHTML=`
+                <strong>Button ${i}</strong>
+                <small class="state">Released</small>
+                <small class="value">Value: 0.000</small>
+                <div class="bar"><div class="fill"></div></div>
+            `;
+        }else{
+            item.innerHTML=`
+                <strong>Axis ${i}</strong>
+                <small class="value">0.000</small>
+                <div class="bar"><div class="fill"></div></div>
+            `;
+        }
+
+        container.appendChild(item);
+    }
+}
+
+function updateButton(button,i){
+    const item=$(`button-${i}`);
+    if(!item)return;
+
+    const value=button.value;
+    const pressed=button.pressed;
+
+    item.classList.toggle("active",pressed);
+
+    item.querySelector(".state").textContent=
+        pressed?"PRESSED":"Released";
+
+    item.querySelector(".value").textContent=
+        `Value: ${value.toFixed(4)}`;
+
+    item.querySelector(".fill").style.width=
+        `${Math.max(0,Math.min(100,value*100))}%`;
+
+    const previous=previousButtons[i] || false;
+
+    if(pressed!==previous){
+        log(
+            "BUTTON",
+            `Button ${i} ${pressed?"PRESSED":"RELEASED"}`,
+            `Index ${i}, Value ${value.toFixed(4)}`
+        );
+    }
+
+    // Detect analog pressure even if pressed state stays the same.
+    const oldValue=previousButtons["v"+i] ?? 0;
+
+    if(Math.abs(value-oldValue)>0.025){
+        if(value>0.025 || oldValue>0.025){
+            log("BUTTON VALUE",`Button ${i}`,value.toFixed(4));
+        }
+    }
+
+    previousButtons[i]=pressed;
+    previousButtons["v"+i]=value;
+}
+
+function updateAxis(value,i){
+    const item=$(`axis-${i}`);
+    if(!item)return;
+
+    item.querySelector(".value").textContent=
+        `Value: ${value.toFixed(5)}`;
+
+    const width=Math.abs(value)*100;
+    const fill=item.querySelector(".fill");
+
+    fill.style.width=Math.min(100,width)+"%";
+    fill.style.marginLeft=value<0?(100-width)+"%":"0";
+
+    const previous=previousAxes[i] ?? 0;
+
+    // Deadzone only for event logging, not visualization.
+    if(Math.abs(value-previous)>0.015){
+        if(Math.abs(value)>0.03 || Math.abs(previous)>0.03){
+            log("AXIS",`Axis ${i}`,value.toFixed(5));
+        }
+    }
+
+    previousAxes[i]=value;
+}
+
+function loop(){
+    const pad=Array.from(navigator.getGamepads())
+        .find(p=>p && p.index===selected);
+
+    if(pad){
+        $("dot").classList.add("on");
+        $("status").textContent="Controller Connected";
+
+        $("info").textContent=
+            `${pad.id} | Mapping: ${pad.mapping || "Unknown"} | `+
+            `${pad.buttons.length} Buttons | ${pad.axes.length} Axes`;
+
+        if(previousPadId!==pad.id){
+            reset();
+            previousPadId=pad.id;
+
+            createItems($("buttons"),pad.buttons.length,"button");
+            createItems($("axes"),pad.axes.length,"axis");
+        }
+
+        pad.buttons.forEach((button,i)=>updateButton(button,i));
+        pad.axes.forEach((value,i)=>updateAxis(value,i));
+
+    }else{
+        $("dot").classList.remove("on");
+        $("status").textContent="Waiting for controller";
+        $("info").textContent="Connect your controller and press a button.";
+
+        if(previousPadId){
+            reset();
+        }
+    }
+
+    requestAnimationFrame(loop);
+}
+
+// Keyboard
+function updateKeyboard(){
+    const container=$("keyboard");
+
+    container.innerHTML="";
+
+    if(!keyboardDown.size){
+        container.textContent="No keys currently pressed";
+        return;
+    }
+
+    keyboardDown.forEach(key=>{
+        const item=document.createElement("div");
+        item.className="item active";
+        item.textContent=key;
+        container.appendChild(item);
+    });
+}
+
+window.addEventListener("keydown",e=>{
+    if(!keyboardDown.has(e.code)){
+        keyboardDown.add(e.code);
+        log("KEYBOARD",e.code,"PRESSED");
+        updateKeyboard();
+    }
+});
+
+window.addEventListener("keyup",e=>{
+    keyboardDown.delete(e.code);
+    log("KEYBOARD",e.code,"RELEASED");
+    updateKeyboard();
+});
+
+// Mouse
+window.addEventListener("mousemove",e=>{
+    $("mouse").textContent=`X: ${e.clientX} | Y: ${e.clientY}`;
+});
+
+window.addEventListener("mousedown",e=>{
+    mouseButtons.add(e.button);
+    log("MOUSE",`Button ${e.button}`,"PRESSED");
+});
+
+window.addEventListener("mouseup",e=>{
+    mouseButtons.delete(e.button);
+    log("MOUSE",`Button ${e.button}`,"RELEASED");
+});
+
+window.addEventListener("wheel",e=>{
+    log("MOUSE WHEEL","Scroll",`X: ${e.deltaX} Y: ${e.deltaY}`);
+});
+
+refresh();
+loop();
+</script>
+</body>
+</html>
